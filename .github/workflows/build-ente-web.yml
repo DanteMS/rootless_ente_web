@@ -1,0 +1,132 @@
+name: Build and publish image
+
+on:
+  schedule:
+    - cron: '0 7 * * 3'
+  workflow_dispatch:
+
+jobs:
+  build-platform:
+    permissions:
+      packages: write
+      contents: read  
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    outputs:
+      sha: ${{ steps.vars.outputs.sha }}
+      repo: ${{ steps.vars.outputs.repo }}
+    steps:
+      - name: Checkout current repository
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream ente-io/ente
+        uses: actions/checkout@v4
+        with:
+          repository: ente-io/ente
+          path: ente-repo
+          fetch-depth: 0
+
+      - name: Compute variables
+        id: vars
+        run: |
+          cd ente-repo
+
+          SHA=$(git rev-list -n 1 HEAD -- web/ 2>/dev/null || echo "no-web-commit")
+
+          if [ "$SHA" = "no-web-commit" ]; then
+            SHA=$(git rev-list -n 1 HEAD)
+            echo "Warning: No commits found for web/ — using latest repo commit"
+          fi
+
+          echo "sha=$SHA" >> $GITHUB_OUTPUT
+
+          REPO=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "repo=$REPO" >> $GITHUB_OUTPUT
+
+          echo "Web frontend commit SHA: $SHA"
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check if already built for this platform
+        id: tag_check
+        run: |
+          TAG="ghcr.io/${{ steps.vars.outputs.repo }}/ente-web:${{ steps.vars.outputs.sha }}-${{ matrix.platform == 'linux/amd64' && 'amd64' || 'arm64' }}"
+          if docker manifest inspect "$TAG" > /dev/null; then
+            echo "Platform image $TAG already exists → skipping this platform"
+            echo "should_build=false" >> $GITHUB_OUTPUT
+          else
+            echo "Building for ${{ matrix.platform }}"
+            echo "should_build=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Overwrite Dockerfile
+        if: steps.tag_check.outputs.should_build == 'true'
+        run: cp Dockerfile ente-repo/web/Dockerfile
+
+      - name: Setup Node.js and cache Yarn dependencies
+        if: steps.tag_check.outputs.should_build == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'yarn'
+          cache-dependency-path: 'ente-repo/web/yarn.lock'
+
+      - name: Set up Docker Buildx
+        if: steps.tag_check.outputs.should_build == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push platform-specific image
+        if: steps.tag_check.outputs.should_build == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ente-repo
+          file: ente-repo/web/Dockerfile
+          push: true
+          platforms: ${{ matrix.platform }}
+          tags: |
+            ghcr.io/${{ steps.vars.outputs.repo }}/ente-web:${{ steps.vars.outputs.sha }}-${{ matrix.platform == 'linux/amd64' && 'amd64' || 'arm64' }}
+          labels: |
+            org.opencontainers.image.title=Ente Web
+            org.opencontainers.image.description=Rootless Ente Web
+            org.opencontainers.image.source=https://github.com/ente-io/ente
+            org.opencontainers.image.revision=${{ steps.vars.outputs.sha }}
+            org.opencontainers.image.created=${{ github.event.schedule || github.event.head_commit.timestamp || 'manual' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  create-manifest:
+    needs: build-platform
+    runs-on: ubuntu-latest
+    steps:
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push multi-arch manifest
+        run: |
+          REPO="${{ needs.build-platform.outputs.repo }}"
+          SHA="${{ needs.build-platform.outputs.sha }}"
+
+          docker buildx imagetools create \
+            -t "ghcr.io/$REPO/ente-web:$SHA" \
+            "ghcr.io/$REPO/ente-web:${SHA}-amd64" \
+            "ghcr.io/$REPO/ente-web:${SHA}-arm64"
+
+          docker buildx imagetools create \
+            -t "ghcr.io/$REPO/ente-web:latest" \
+            "ghcr.io/$REPO/ente-web:${SHA}-amd64" \
+            "ghcr.io/$REPO/ente-web:${SHA}-arm64"
