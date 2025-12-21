@@ -26,6 +26,6 @@ An example of `compose.yml`:
       - 3006:3006 # Embed
     read_only: true
     tmpfs: 
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev
     image: ghcr.io/dantems/rootless_ente_web/ente-web:latest
 ```
