@@ -22,8 +22,9 @@ An example of `compose.yml`:
       - 3002:3002 # Albums
       - 3003:3003 # Auth
       - 3004:3004 # Cast
-      - 3005:3005 # Share
+      - 3005:3005 # Locker
       - 3006:3006 # Embed
+      - 3008:3008 # Paste
     read_only: true
     tmpfs: 
       - /tmp:rw,noexec,nosuid,nodev

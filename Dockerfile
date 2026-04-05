@@ -26,6 +26,9 @@ RUN yarn build:auth
 RUN yarn build:cast
 RUN yarn build:share
 RUN yarn build:embed
+RUN yarn build:memories
+RUN yarn build:locker
+RUN yarn build:paste
 
 
 FROM nginx
@@ -38,6 +41,9 @@ COPY --from=builder /build/web/apps/auth/out     /usr/share/ente-original/auth
 COPY --from=builder /build/web/apps/cast/out     /usr/share/ente-original/cast
 COPY --from=builder /build/web/apps/share/out    /usr/share/ente-original/share
 COPY --from=builder /build/web/apps/embed/out    /usr/share/ente-original/embed
+COPY --from=builder /build/web/apps/memories/out /usr/share/ente-original/memories
+COPY --from=builder /build/web/apps/locker/out   /usr/share/ente-original/locker
+COPY --from=builder /build/web/apps/paste/out    /usr/share/ente-original/paste
 
 ENV ENTE_API_ORIGIN=http://localhost:8080
 ENV ENTE_ALBUMS_ORIGIN=https://localhost:3002
@@ -79,9 +85,11 @@ http {
     server { listen 3002; root $RUNTIME_DIR/photos;   location / { try_files \$uri \$uri.html /index.html; } }
     server { listen 3003; root $RUNTIME_DIR/auth;     location / { try_files \$uri \$uri.html /index.html; } }
     server { listen 3004; root $RUNTIME_DIR/cast;     location / { try_files \$uri \$uri.html /index.html; } }
-    server { listen 3005; root $RUNTIME_DIR/share;    location / { try_files \$uri \$uri.html /index.html; } }
+    server { listen 3005; root $RUNTIME_DIR/locker;   location / { try_files \$uri \$uri.html /index.html; } }
     server { listen 3006; root $RUNTIME_DIR/embed;    location / { try_files \$uri \$uri.html /index.html; } }
-}
+    server { listen 3008; root $RUNTIME_DIR/paste;    location / { try_files \$uri \$uri.html /index.html; } }
+
+    }
 NGINXEOF
 
 exec nginx -c /tmp/nginx.conf -g 'daemon off;'
@@ -90,6 +98,6 @@ EOF
 RUN sed -i 's/\r$//' /usr/local/bin/ente-entrypoint.sh && \
     chmod +x /usr/local/bin/ente-entrypoint.sh
 
-EXPOSE 3000 3001 3002 3003 3004 3005 3006
+EXPOSE 3000 3001 3002 3003 3004 3005 3006 3008
 
 ENTRYPOINT ["/usr/local/bin/ente-entrypoint.sh"]
