@@ -25,10 +25,10 @@ jobs:
       - name: Checkout current repository
         uses: actions/checkout@v4
 
-      - name: Checkout upstream ente-io/ente
+      - name: Checkout upstream ente/ente
         uses: actions/checkout@v4
         with:
-          repository: ente-io/ente
+          repository: ente/ente
           path: ente-repo
           fetch-depth: 0
 
@@ -74,13 +74,13 @@ jobs:
         if: steps.tag_check.outputs.should_build == 'true'
         run: cp Dockerfile ente-repo/web/Dockerfile
 
-      - name: Setup Node.js and cache Yarn dependencies
+      - name: Setup Node.js and cache dependencies
         if: steps.tag_check.outputs.should_build == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'yarn'
-          cache-dependency-path: 'ente-repo/web/yarn.lock'
+          cache: 'npm'
+          cache-dependency-path: 'ente-repo/web/package-lock.json'
 
       - name: Set up Docker Buildx
         if: steps.tag_check.outputs.should_build == 'true'
@@ -99,7 +99,7 @@ jobs:
           labels: |
             org.opencontainers.image.title=Ente Web
             org.opencontainers.image.description=Rootless Ente Web
-            org.opencontainers.image.source=https://github.com/ente-io/ente
+            org.opencontainers.image.source=https://github.com/ente/ente
             org.opencontainers.image.revision=${{ steps.vars.outputs.sha }}
             org.opencontainers.image.created=${{ github.event.schedule || github.event.head_commit.timestamp || 'manual' }}
           cache-from: type=gha
@@ -130,3 +130,4 @@ jobs:
             -t "ghcr.io/$REPO/ente-web:latest" \
             "ghcr.io/$REPO/ente-web:${SHA}-amd64" \
             "ghcr.io/$REPO/ente-web:${SHA}-arm64"
+            
