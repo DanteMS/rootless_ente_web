@@ -25,23 +25,29 @@ jobs:
       - name: Checkout current repository
         uses: actions/checkout@v4
 
-      - name: Checkout upstream ente/ente
-        uses: actions/checkout@v4
-        with:
-          repository: ente/ente
-          path: ente-repo
-          fetch-depth: 0
-
       - name: Compute variables
         id: vars
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cd ente-repo
+          api() {
+            curl -fsSL --retry 3 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$1"
+          }
 
-          SHA=$(git rev-list -n 1 HEAD -- web/ 2>/dev/null || echo "no-web-commit")
+          SHA=$(api "https://api.github.com/repos/ente/ente/commits?path=web&per_page=1" | jq -r '.[0].sha // empty')
 
-          if [ "$SHA" = "no-web-commit" ]; then
-            SHA=$(git rev-list -n 1 HEAD)
+          if [ -z "$SHA" ]; then
             echo "Warning: No commits found for web/ — using latest repo commit"
+            SHA=$(api "https://api.github.com/repos/ente/ente/commits?per_page=1" | jq -r '.[0].sha // empty')
+          fi
+
+          if [ -z "$SHA" ]; then
+            echo "Error: could not determine upstream ente/ente commit SHA"
+            exit 1
           fi
 
           echo "sha=$SHA" >> $GITHUB_OUTPUT
@@ -70,17 +76,26 @@ jobs:
             echo "should_build=true" >> $GITHUB_OUTPUT
           fi
 
+      - name: Checkout upstream ente/ente
+        if: steps.tag_check.outputs.should_build == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ente/ente
+          path: ente-repo
+          ref: ${{ steps.vars.outputs.sha }}
+          fetch-depth: 1
+
+      - name: Login to dhi.io
+        if: steps.tag_check.outputs.should_build == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKERHUB_USER }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Overwrite Dockerfile
         if: steps.tag_check.outputs.should_build == 'true'
         run: cp Dockerfile ente-repo/web/Dockerfile
-
-      - name: Setup Node.js and cache dependencies
-        if: steps.tag_check.outputs.should_build == 'true'
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: 'ente-repo/web/package-lock.json'
 
       - name: Set up Docker Buildx
         if: steps.tag_check.outputs.should_build == 'true'
@@ -99,15 +114,20 @@ jobs:
           labels: |
             org.opencontainers.image.title=Ente Web
             org.opencontainers.image.description=Rootless Ente Web
-            org.opencontainers.image.source=https://github.com/ente/ente
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.vars.outputs.sha }}
             org.opencontainers.image.created=${{ github.event.schedule || github.event.head_commit.timestamp || 'manual' }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=ente-web-${{ matrix.platform == 'linux/amd64' && 'amd64' || 'arm64' }}
+          cache-to: type=gha,mode=max,scope=ente-web-${{ matrix.platform == 'linux/amd64' && 'amd64' || 'arm64' }}
+          sbom: true
+          provenance: mode=min
 
   create-manifest:
     needs: build-platform
     runs-on: ubuntu-latest
+    permissions:
+      packages: write
+      contents: read
     steps:
       - name: Login to GHCR
         uses: docker/login-action@v3
